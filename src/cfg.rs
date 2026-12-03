@@ -15,6 +15,7 @@ pub struct Cfg {
     pub show_hijri: bool,
     pub notify: bool,
     pub phone_on: bool,
+    pub theme: u8,
     pub on: [bool; N_FEAT],
 }
 
@@ -33,6 +34,7 @@ impl Cfg {
             show_hijri: true,
             notify: true,
             phone_on: false,
+            theme: 0,
             on,
         }
     }
@@ -61,6 +63,7 @@ impl Cfg {
                             "hijri" => c.show_hijri = b,
                             "notifikasi" => c.notify = b,
                             "hp_aktif" => c.phone_on = b,
+                            "tema" => c.theme = if v == "1" { 1 } else { 0 },
                             _ => {
                                 if let Some(name) = k.strip_prefix("fitur_") {
                                     for i in 0..N_FEAT {
@@ -90,6 +93,7 @@ impl Cfg {
             s.push_str(&format!("hijri={}\r\n", if self.show_hijri { 1 } else { 0 }));
             s.push_str(&format!("notifikasi={}\r\n", if self.notify { 1 } else { 0 }));
             s.push_str(&format!("hp_aktif={}\r\n", if self.phone_on { 1 } else { 0 }));
+            s.push_str(&format!("tema={}\r\n", self.theme));
             for i in 0..N_FEAT {
                 s.push_str(&format!("fitur_{}={}\r\n", FEAT_KEYS[i], if self.on[i] { 1 } else { 0 }));
             }

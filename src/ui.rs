@@ -29,6 +29,28 @@ pub fn stroke(px: &mut Pixmap, path: &Path, c: [u8; 4], width: f32, tf: Transfor
     px.stroke_path(path, &paint_of(c), &s, tf, None);
 }
 
+/// Isi yang menghapus piksel (untuk lubang pada siluet).
+pub fn fill_clear(px: &mut Pixmap, path: &Path, tf: Transform) {
+    let mut p = Paint::default();
+    p.set_color_rgba8(0, 0, 0, 255);
+    p.blend_mode = tiny_skia::BlendMode::Clear;
+    px.fill_path(path, &p, FillRule::Winding, tf, None);
+}
+
+/// Persegi dengan dua sudut atas membulat (untuk kepala panel).
+pub fn round_top_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+    let k = 0.5523 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x, y + h);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.line_to(x + w - r, y);
+    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    pb.line_to(x + w, y + h);
+    pb.close();
+    pb.finish()
+}
+
 pub fn poly_path(pts: &[Pt], close: bool) -> Option<Path> {
     if pts.len() < 2 {
         return None;

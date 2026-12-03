@@ -10,6 +10,8 @@ mod cal;
 mod cfg;
 mod geo;
 mod sys;
+mod paint;
+mod theme;
 mod ui;
 mod web;
 
@@ -45,7 +47,7 @@ const HUD_MS: u64 = 1300;
 const PANEL_W: f32 = 340.0;
 const ACCENT: [u8; 3] = [110, 185, 255];
 const X0: f32 = CX - PANEL_W / 2.0;
-const Y0: f32 = MARGIN;
+const Y0: f32 = MARGIN + 52.0;
 
 const CITIES: &[&str] = &[
     "Jakarta", "Bandung", "Surabaya", "Medan", "Semarang", "Makassar", "Palembang", "Tangerang", "Depok",
@@ -121,23 +123,43 @@ impl Feat {
         }
     }
 
-    fn tip(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
-            Feat::Music => "Pemutar musik: lagu sebelumnya, jeda, berikutnya",
-            Feat::Sound => "Suara: volume, kecerahan, bisukan, output",
-            Feat::Mic => "Bisukan / aktifkan mikrofon",
-            Feat::Shot => "Screenshot layar penuh",
-            Feat::Awake => "Awake: cegah layar dan komputer tidur",
-            Feat::Lock => "Kunci komputer",
-            Feat::Power => "Tidur, restart, matikan",
-            Feat::Calendar => "Kalender, hari libur, dan tugas",
-            Feat::Clip => "Riwayat clipboard",
-            Feat::Shelf => "Rak file: tarik file ke pulau, buka dari sini",
-            Feat::Phone => "Sambung HP: kirim file dan teks lewat browser",
-            Feat::Prayer => "Jadwal shalat (addon)",
-            Feat::Traffic => "Monitor lalu lintas internet (addon)",
-            Feat::Addons => "Addons: tambah atau sembunyikan fitur",
-            Feat::Settings => "Pengaturan utama",
+            Feat::Music => "Musik",
+            Feat::Sound => "Audio",
+            Feat::Mic => "Mikrofon",
+            Feat::Shot => "Screenshot",
+            Feat::Awake => "Awake",
+            Feat::Lock => "Kunci",
+            Feat::Power => "Daya",
+            Feat::Calendar => "Kalender",
+            Feat::Clip => "Clipboard",
+            Feat::Shelf => "Rak file",
+            Feat::Phone => "Sambung HP",
+            Feat::Prayer => "Jadwal shalat",
+            Feat::Traffic => "Traffic",
+            Feat::Addons => "Add-ons",
+            Feat::Settings => "Pengaturan",
+        }
+    }
+
+    fn tip(self) -> (&'static str, &'static str) {
+        match self {
+            Feat::Music => ("Musik", "Lagu sebelumnya, jeda, berikutnya"),
+            Feat::Sound => ("Audio dan mikrofon", "Bisukan mic, volume, kecerahan, output"),
+            Feat::Mic => ("Mikrofon", "Bisukan atau aktifkan mikrofon"),
+            Feat::Shot => ("Screenshot dan pipet", "Layar penuh, area, pipet warna"),
+            Feat::Awake => ("Awake", "Cegah layar dan komputer tidur"),
+            Feat::Lock => ("Kunci", "Kunci komputer"),
+            Feat::Power => ("Daya", "Tidur, restart, matikan"),
+            Feat::Calendar => ("Kalender dan tugas", "Libur nasional, Jawa dan Hijriah, to-do"),
+            Feat::Clip => ("Clipboard", "Riwayat salinan terakhir"),
+            Feat::Shelf => ("Rak file", "Tarik file ke sini, buka atau bagikan ke HP"),
+            Feat::Phone => ("Sambung HP", "Kirim file dan teks lewat Wi-Fi (QR dan PIN)"),
+            Feat::Prayer => ("Jadwal shalat", "Waktu shalat, hitung mundur, pilih kota"),
+            Feat::Traffic => ("Traffic monitor", "Kecepatan unduh dan unggah internet"),
+            Feat::Addons => ("Add-ons", "Nyalakan atau matikan fitur tambahan"),
+            Feat::Settings => ("Pengaturan", "Tema, tanggal, notifikasi, startup"),
         }
     }
 
@@ -145,6 +167,7 @@ impl Feat {
         match self {
             Feat::Music => 160.0,
             Feat::Sound => 232.0,
+            Feat::Shot => 160.0,
             Feat::Power => 150.0,
             Feat::Calendar => 350.0,
             Feat::Clip => 240.0,
@@ -152,16 +175,28 @@ impl Feat {
             Feat::Phone => 244.0,
             Feat::Prayer => 250.0,
             Feat::Traffic => 190.0,
-            Feat::Addons => 210.0,
-            Feat::Settings => 330.0,
+            Feat::Addons => 284.0,
+            Feat::Settings => 236.0,
             _ => 160.0,
         }
     }
 
     fn has_panel(self) -> bool {
-        !matches!(self, Feat::Mic | Feat::Shot | Feat::Awake | Feat::Lock)
+        !matches!(self, Feat::Mic | Feat::Awake | Feat::Lock)
+    }
+
+    fn is_main(self) -> bool {
+        matches!(
+            self,
+            Feat::Sound | Feat::Shot | Feat::Calendar | Feat::Shelf | Feat::Phone | Feat::Addons | Feat::Settings
+        )
     }
 }
+
+fn main_items() -> [Feat; 7] {
+    [Feat::Sound, Feat::Shot, Feat::Calendar, Feat::Shelf, Feat::Phone, Feat::Addons, Feat::Settings]
+}
+
 
 // ---------------------------------------------------------------------------
 // TOMBOL DI PANEL
@@ -207,15 +242,19 @@ enum Act {
     SetNotify,
     SetStartup,
     Quit,
+    TakeShot,
+    AddonOpen(Feat),
+    SetTheme(u8),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum WKind {
     Button,
     Slider,
-    Toggle,
     Todo,
     Plain,
+    Card,
+    Switch,
 }
 
 #[derive(Clone)]
@@ -227,7 +266,7 @@ struct Widget {
     on: bool,
     enabled: bool,
     tab: bool,
-    tip: &'static str,
+    tip: (&'static str, &'static str),
     kind: WKind,
     val: f32,
 }
@@ -241,7 +280,7 @@ fn wd(r: (f32, f32, f32, f32), act: Act, label: &str, icon: Icon) -> Widget {
         on: false,
         enabled: true,
         tab: false,
-        tip: "",
+        tip: ("", ""),
         kind: WKind::Button,
         val: -1.0,
     }
@@ -342,7 +381,10 @@ struct App {
     body_pts: Vec<Pt>,
     hl: [f32; 16],
     hover_ring: Option<usize>,
-    tip: Option<(String, f32, f32)>,
+    tip: Option<(String, String, f32, f32)>,
+    wing_paths: Vec<Path>,
+    hole_paths: Vec<Path>,
+    hover_since: Option<Instant>,
 
     view: Option<Feat>,
     panel_open: bool,
@@ -418,6 +460,8 @@ impl App {
 
         let lt = sys::now_local();
         let now = Instant::now();
+        let wing_paths: Vec<Path> = wing_polys(WING_HW).iter().filter_map(|p| poly_path(p, true)).collect();
+        let hole_paths: Vec<Path> = hole_polys(WING_HW).iter().filter_map(|p| poly_path(p, true)).collect();
         App {
             hwnd,
             x0,
@@ -439,6 +483,9 @@ impl App {
             body_pts: body_points(0.0),
             hl: [0.0; 16],
             hover_ring: None,
+            wing_paths,
+            hole_paths,
+            hover_since: None,
             tip: None,
             view: None,
             panel_open: false,
@@ -561,7 +608,7 @@ impl App {
 
     // --- fitur di radial ------------------------------------------------------
     fn ring_items(&self) -> Vec<Feat> {
-        FEATS.iter().copied().filter(|f| self.cfg.on[f.idx()]).collect()
+        main_items().to_vec()
     }
 
     fn feat_icon(&self, f: Feat) -> Icon {
@@ -593,44 +640,54 @@ impl App {
         }
     }
 
-    fn ring_pos(&self, i: usize, n: usize) -> (f32, f32) {
-        let (x, y, _, _) = centerline(ring_s(i, n), 1.0);
-        (x, y)
+    /// Posisi ikon radial: deretan melengkung saat hover, pindah ke kiri/kanan saat panel terbuka.
+    fn node_pos(&self, i: usize) -> (f32, f32) {
+        let c = self.pv.min(1.0);
+        let k = (i as f32) - 3.0;
+        let hx = CX + k * 54.0;
+        let hy = 132.0 + 5.0 * (k.abs() / 3.0) * (k.abs() / 3.0);
+        let (sx, sy) = if i < 3 {
+            (CX - 215.0, 96.0 + (i as f32) * 44.0)
+        } else {
+            (CX + 215.0, 82.0 + ((i - 3) as f32) * 38.0)
+        };
+        (hx + (sx - hx) * c, hy + (sy - hy) * c)
     }
 
     fn ring_hit(&self, mx: f32, my: f32) -> Option<usize> {
-        let n = self.ring_items().len();
-        let rad = (148.0 / ((n.max(2) - 1) as f32)).min(12.5);
-        for i in 0..n {
-            let (x, y) = self.ring_pos(i, n);
-            if (mx - x) * (mx - x) + (my - y) * (my - y) <= rad * rad {
+        for i in 0..7 {
+            let (x, y) = self.node_pos(i);
+            if (mx - x) * (mx - x) + (my - y) * (my - y) <= 20.0 * 20.0 {
                 return Some(i);
             }
         }
         None
     }
 
+
     // --- bentuk panel ---------------------------------------------------------
     fn panel_rect(&self) -> (f32, f32, f32, f32) {
-        let w = CAP_W + (PANEL_W - CAP_W) * self.pv;
-        let h = CAP_H + (self.ph_cur - CAP_H) * self.pv;
-        (CX - w / 2.0, MARGIN, w, h)
+        let p = self.pv.max(0.0);
+        let w = 120.0 + (PANEL_W - 120.0) * p.min(1.25);
+        let h = self.ph_cur * p.min(1.25);
+        (CX - w / 2.0, Y0, w, h)
     }
 
     fn shape_bottom(&self) -> f32 {
-        let mut bottom = 0.0f32;
-        for p in &self.body_pts {
-            if p.1 > bottom {
-                bottom = p.1;
+        let mut b = MARGIN + CAP_H;
+        if self.t > 0.02 {
+            let wb = 14.0 + 176.0 * self.t.min(1.0);
+            if wb > b {
+                b = wb;
             }
         }
         if self.view.is_some() {
             let (_, y, _, h) = self.panel_rect();
-            if y + h > bottom {
-                bottom = y + h;
+            if y + h > b {
+                b = y + h;
             }
         }
-        bottom
+        b
     }
 
     // --- animasi busur/panel ----------------------------------------------------
@@ -659,7 +716,7 @@ impl App {
         self.panel_leave = None;
         if !was_open {
             self.ph_cur = f.page_h();
-            self.set_open(false);
+            self.set_open(true);
             self.panel_anim = Some(Anim {
                 from: self.pv,
                 to: 1.0,
@@ -775,24 +832,8 @@ impl App {
             Some(p) => p,
             None => return v,
         };
-
-        // deretan tab fitur di bagian atas panel
-        let items = self.ring_items();
-        let n = items.len();
-        let area_w = 284.0f32;
-        let sp = (area_w / (n as f32)).min(24.0);
-        let start = CX - 156.0 + (area_w - sp * (n as f32)) / 2.0 + sp / 2.0;
-        for (i, f) in items.iter().enumerate() {
-            let cx = start + sp * (i as f32);
-            let mut w = wd((cx - sp / 2.0, Y0 + 8.0, sp, 26.0), Act::Feature(*f), "", self.feat_icon(*f));
-            w.tab = true;
-            w.tip = f.tip();
-            w.on = self.feat_active(*f) || page == *f;
-            v.push(w);
-        }
-        let mut close = wd((X0 + PANEL_W - 36.0, Y0 + 8.0, 28.0, 26.0), Act::Close, "", Icon::Close);
+        let mut close = wd((X0 + PANEL_W - 34.0, Y0 + 2.0, 30.0, 24.0), Act::Close, "", Icon::Close);
         close.tab = true;
-        close.tip = "Tutup panel";
         v.push(close);
 
         match page {
@@ -806,30 +847,49 @@ impl App {
                 v.push(wd((sx + 2.0 * (bw + gap), y, bw, 54.0), Act::Next, "", Icon::Next));
             }
             Feat::Sound => {
-                let muted = self.spk_muted == Some(true);
-                let mut b = wd(
-                    (X0 + 14.0, Y0 + 50.0, 312.0, 38.0),
-                    Act::SpkMute,
-                    if muted { "Suara dibisukan (klik untuk aktifkan)" } else { "Bisukan suara" },
-                    if muted { Icon::SpeakerOff } else { Icon::Speaker },
+                let mic_muted = self.mic_muted == Some(true);
+                let mut mb = wd(
+                    (X0 + 14.0, Y0 + 46.0, 152.0, 46.0),
+                    Act::Feature(Feat::Mic),
+                    if mic_muted { "Mic: bisu" } else { "Mic: aktif" },
+                    if mic_muted { Icon::MicOff } else { Icon::Mic },
                 );
-                b.on = muted;
-                v.push(b);
-                let mut s1 = wd((X0 + 14.0, Y0 + 98.0, 312.0, 36.0), Act::SliderVol, "Volume", Icon::None);
+                mb.on = mic_muted;
+                v.push(mb);
+                let spk_muted = self.spk_muted == Some(true);
+                let mut sb = wd(
+                    (X0 + 174.0, Y0 + 46.0, 152.0, 46.0),
+                    Act::SpkMute,
+                    if spk_muted { "Audio bisu" } else { "Audio aktif" },
+                    if spk_muted { Icon::SpeakerOff } else { Icon::Speaker },
+                );
+                sb.on = spk_muted;
+                v.push(sb);
+                let mut s1 = wd((X0 + 14.0, Y0 + 102.0, 312.0, 36.0), Act::SliderVol, "Volume", Icon::None);
                 s1.kind = WKind::Slider;
                 s1.val = match self.vol_pct {
                     Some(p) => (p as f32) / 100.0,
                     None => -1.0,
                 };
                 v.push(s1);
-                let mut s2 = wd((X0 + 14.0, Y0 + 142.0, 312.0, 36.0), Act::SliderBri, "Kecerahan", Icon::None);
+                let mut s2 = wd((X0 + 14.0, Y0 + 144.0, 312.0, 36.0), Act::SliderBri, "Kecerahan", Icon::None);
                 s2.kind = WKind::Slider;
                 s2.val = match self.bri_pct {
                     Some(p) => (p as f32) / 100.0,
                     None => -1.0,
                 };
                 v.push(s2);
-                v.push(wd((X0 + 14.0, Y0 + 188.0, 312.0, 30.0), Act::OpenSound, "Pengaturan output suara", Icon::None));
+                v.push(wd((X0 + 14.0, Y0 + 190.0, 312.0, 30.0), Act::OpenSound, "Pengaturan output suara", Icon::None));
+            }
+            Feat::Shot => {
+                let y = Y0 + 46.0;
+                v.push(wd((X0 + 14.0, y, 96.0, 64.0), Act::TakeShot, "Layar penuh", Icon::Camera));
+                let mut area = wd((X0 + 122.0, y, 96.0, 64.0), Act::None, "Area", Icon::Camera);
+                area.enabled = false;
+                v.push(area);
+                let mut pip = wd((X0 + 230.0, y, 96.0, 64.0), Act::None, "Pipet", Icon::Sun);
+                pip.enabled = false;
+                v.push(pip);
             }
             Feat::Power => {
                 let bw = 100.0;
@@ -876,7 +936,6 @@ impl App {
                 let n = self.clips.len().min(5);
                 for i in 0..n {
                     let mut w = wd((X0 + 14.0, Y0 + 46.0 + (i as f32) * 31.0, 312.0, 27.0), Act::ClipCopy(i), "", Icon::None);
-                    w.tip = "";
                     v.push(w);
                 }
                 v.push(wd((X0 + 14.0, Y0 + 204.0, 312.0, 26.0), Act::ClipClear, "Hapus riwayat", Icon::None));
@@ -933,46 +992,44 @@ impl App {
             }
             Feat::Traffic => {}
             Feat::Addons => {
-                let rows: [(Feat, &str); 3] = [
-                    (Feat::Prayer, "Jadwal shalat\nJadwal Kemenag RI, pengingat, pilih kota"),
-                    (Feat::Traffic, "Monitor lalu lintas\nKecepatan unduh dan unggah internet"),
-                    (Feat::Settings, "Teleprompter\nSegera hadir"),
+                let cards: [Feat; 8] = [
+                    Feat::Music,
+                    Feat::Mic,
+                    Feat::Awake,
+                    Feat::Lock,
+                    Feat::Power,
+                    Feat::Clip,
+                    Feat::Prayer,
+                    Feat::Traffic,
                 ];
-                for (i, (f, label)) in rows.iter().enumerate() {
-                    let mut w = wd((X0 + 14.0, Y0 + 48.0 + (i as f32) * 50.0, 312.0, 44.0), Act::AddonToggle(*f), label, Icon::None);
-                    w.kind = WKind::Toggle;
-                    if i < 2 {
-                        w.on = self.cfg.on[f.idx()];
-                    } else {
-                        w.enabled = false;
-                    }
-                    v.push(w);
+                for (i, f) in cards.iter().enumerate() {
+                    let c = (i % 2) as f32;
+                    let r = (i / 2) as f32;
+                    let x = X0 + 14.0 + c * 160.0;
+                    let y = Y0 + 46.0 + r * 46.0;
+                    let mut cd = wd((x, y, 152.0, 40.0), Act::AddonOpen(*f), f.name(), self.feat_icon(*f));
+                    cd.kind = WKind::Card;
+                    cd.on = self.cfg.on[f.idx()];
+                    v.push(cd);
+                    let mut sw = wd((x + 108.0, y + 8.0, 40.0, 24.0), Act::AddonToggle(*f), "", Icon::None);
+                    sw.kind = WKind::Switch;
+                    sw.on = self.cfg.on[f.idx()];
+                    v.push(sw);
                 }
+                let mut tp = wd((X0 + 14.0, Y0 + 46.0 + 4.0 * 46.0, 152.0, 40.0), Act::None, "Teleprompter", Icon::Note);
+                tp.kind = WKind::Card;
+                tp.enabled = false;
+                v.push(tp);
             }
             Feat::Settings => {
-                let feats: [(Feat, &str); 11] = [
-                    (Feat::Music, "Musik"),
-                    (Feat::Sound, "Suara"),
-                    (Feat::Mic, "Mikrofon"),
-                    (Feat::Shot, "Screenshot"),
-                    (Feat::Awake, "Awake"),
-                    (Feat::Lock, "Kunci"),
-                    (Feat::Power, "Daya"),
-                    (Feat::Calendar, "Kalender"),
-                    (Feat::Clip, "Clipboard"),
-                    (Feat::Shelf, "Rak file"),
-                    (Feat::Phone, "Sambung HP"),
-                ];
-                for (i, (f, name)) in feats.iter().enumerate() {
-                    let c = (i % 3) as f32;
-                    let r = (i / 3) as f32;
+                for t in 0..2u8 {
                     let mut w = wd(
-                        (CX - 158.0 + c * 108.0, Y0 + 62.0 + r * 32.0, 100.0, 26.0),
-                        Act::SetFeat(*f),
-                        name,
+                        (X0 + 14.0 + (t as f32) * 158.0, Y0 + 60.0, 154.0, 26.0),
+                        Act::SetTheme(t),
+                        if t == 0 { "Pure Flat" } else { "Gelap ungu" },
                         Icon::None,
                     );
-                    w.on = self.cfg.on[f.idx()];
+                    w.on = self.cfg.theme == t;
                     v.push(w);
                 }
                 let opts: [(Act, &str, bool); 4] = [
@@ -985,7 +1042,7 @@ impl App {
                     let c = (i % 2) as f32;
                     let r = (i / 2) as f32;
                     let mut w = wd(
-                        (CX - 158.0 + c * 162.0, Y0 + 214.0 + r * 32.0, 154.0, 26.0),
+                        (X0 + 14.0 + c * 158.0, Y0 + 112.0 + r * 32.0, 154.0, 26.0),
                         *act,
                         name,
                         Icon::None,
@@ -993,7 +1050,7 @@ impl App {
                     w.on = *on;
                     v.push(w);
                 }
-                v.push(wd((CX - 158.0, Y0 + 286.0, 316.0, 30.0), Act::Quit, "Keluar dari DYLAND", Icon::None));
+                v.push(wd((X0 + 14.0, Y0 + 184.0, 312.0, 30.0), Act::Quit, "Keluar dari DYLAND", Icon::None));
             }
             _ => {}
         }
@@ -1002,7 +1059,7 @@ impl App {
 
     fn widget_at(&self, mx: f32, my: f32) -> Option<usize> {
         let ws = self.widgets();
-        for (i, w) in ws.iter().enumerate() {
+        for (i, w) in ws.iter().enumerate().rev() {
             let (x, y, wdt, ht) = w.r;
             if w.enabled && mx >= x && mx <= x + wdt && my >= y && my <= y + ht {
                 return Some(i);
@@ -1014,26 +1071,24 @@ impl App {
     // --- klik dan aksi ----------------------------------------------------------------
     fn on_click(&mut self) {
         let (mx, my) = self.cursor_local();
-        if self.view.is_some() {
-            if self.panel_open && self.pv > 0.85 {
-                if let Some(i) = self.widget_at(mx, my) {
-                    let w = self.widgets()[i].clone();
-                    if w.kind == WKind::Slider {
-                        self.drag = Some(w.act);
-                        self.apply_slider(w.act, w.r, mx);
-                        self.dirty = true;
-                    } else {
-                        self.perform(w.act);
-                    }
-                }
-            }
-            return;
-        }
         if self.open && self.t > 0.85 {
             if let Some(i) = self.ring_hit(mx, my) {
-                let items = self.ring_items();
+                let items = main_items();
                 if i < items.len() {
                     self.activate(items[i]);
+                    return;
+                }
+            }
+        }
+        if self.view.is_some() && self.panel_open && self.pv > 0.85 {
+            if let Some(i) = self.widget_at(mx, my) {
+                let w = self.widgets()[i].clone();
+                if w.kind == WKind::Slider {
+                    self.drag = Some(w.act);
+                    self.apply_slider(w.act, w.r, mx);
+                    self.dirty = true;
+                } else {
+                    self.perform(w.act);
                 }
             }
         }
@@ -1098,7 +1153,6 @@ impl App {
                     None => self.say("Mikrofon tidak ditemukan (lihat log.txt)", 3.0),
                 }
             }
-            Feat::Shot => self.do_screenshot(),
             Feat::Awake => {
                 self.awake = !self.awake;
                 sys::set_awake(self.awake);
@@ -1236,6 +1290,18 @@ impl App {
                 let d = web::recv_dir(&self.web_shared);
                 let _ = std::fs::create_dir_all(&d);
                 sys::shell_open(&d);
+            }
+            Act::TakeShot => self.do_screenshot(),
+            Act::AddonOpen(f) => {
+                if self.cfg.on[f.idx()] {
+                    self.activate(f);
+                } else {
+                    self.say("Nyalakan dulu addon-nya", 2.0);
+                }
+            }
+            Act::SetTheme(t) => {
+                self.cfg.theme = t;
+                self.cfg.save();
             }
             Act::CityBtn => {
                 let p = CITIES.iter().position(|c| *c == self.cfg.city.as_str()).unwrap_or(0) / 10;
@@ -1522,7 +1588,7 @@ impl App {
 
     // --- wajah Venom ---------------------------------------------------------------------
     fn face_alpha(&self) -> f32 {
-        ((1.0 - self.t * 1.8).clamp(0.0, 1.0)) * ((1.0 - self.pv * 3.0).clamp(0.0, 1.0))
+        1.0
     }
 
     fn face_mode(&self) -> Face {
@@ -1721,95 +1787,77 @@ impl App {
         self.update_drag(mx);
         let height_moving = self.smooth_height();
 
-        let mut hover_ring: Option<usize> = None;
-        if self.view.is_some() {
-            let (px, py, pw, ph) = self.panel_rect();
-            let inside = mx >= px - 14.0 && mx <= px + pw + 14.0 && my >= py - 14.0 && my <= py + ph + 14.0;
-            if self.panel_open && self.input.is_none() && self.drag.is_none() {
-                if inside {
-                    self.panel_leave = None;
-                } else {
-                    match self.panel_leave {
-                        None => {
-                            self.panel_leave = Some(now);
-                        }
-                        Some(t0) => {
-                            if now.duration_since(t0).as_secs_f32() > PANEL_LEAVE {
-                                self.panel_leave = None;
-                                self.close_panel();
-                            }
-                        }
-                    }
-                }
-            }
-            let hw = if self.pv > 0.85 { self.widget_at(mx, my) } else { None };
-            if hw != self.hover_w {
-                self.hover_w = hw;
-                self.dirty = true;
-            }
-        } else {
-            let in_body = point_in_poly(&self.body_pts, mx, my);
-            let dist = ((mx - CX) * (mx - CX) + (my - ARCH_CY) * (my - ARCH_CY)).sqrt();
-            let in_hold = self.open && dist <= HOLD_R;
-            let hovering = if self.open { in_body || in_hold } else { in_trigger(mx, my) };
-            if hovering {
+        let big = self.view.is_some();
+        if self.open || big {
+            let bottom = if big { (Y0 + self.ph_cur + 24.0).max(272.0) } else { 214.0 };
+            let half = if big { 390.0 } else { 330.0 };
+            let inside = mx >= CX - half && mx <= CX + half && my >= 0.0 && my <= bottom;
+            let holding = self.input.is_some() || self.drag.is_some();
+            if inside || holding {
                 self.leave_at = None;
-                self.set_open(true);
-            } else if self.open {
+            } else {
                 match self.leave_at {
                     None => {
                         self.leave_at = Some(now);
                     }
                     Some(t0) => {
-                        if now.duration_since(t0).as_secs_f32() > LEAVE_DELAY {
+                        let lim = if big { PANEL_LEAVE } else { LEAVE_DELAY };
+                        if now.duration_since(t0).as_secs_f32() > lim {
                             self.leave_at = None;
+                            if self.panel_open {
+                                self.close_panel();
+                            }
                             self.set_open(false);
                         }
                     }
                 }
             }
-            if self.open && self.t > 0.85 {
-                hover_ring = self.ring_hit(mx, my);
-            }
-        }
-        self.hover_ring = hover_ring;
-
-        let mut moving = false;
-        for i in 0..16 {
-            let target = if hover_ring == Some(i) { 1.0 } else { 0.0 };
-            let mut nv = self.hl[i] + (target - self.hl[i]) * 0.35;
-            if (nv - target).abs() < 0.01 {
-                nv = target;
-            }
-            if nv != self.hl[i] {
-                self.hl[i] = nv;
-                self.dirty = true;
-            }
-            if nv != target {
-                moving = true;
-            }
-        }
-
-        // tooltip
-        let new_tip: Option<(String, f32, f32)> = if self.view.is_some() {
-            match self.hover_w {
-                Some(i) => {
-                    let ws = self.widgets();
-                    match ws.get(i) {
-                        Some(w) if !w.tip.is_empty() => Some((w.tip.to_string(), w.r.0 + w.r.2 / 2.0, Y0 + 46.0)),
-                        _ => None,
+            self.hover_since = None;
+        } else if in_trigger(mx, my) {
+            match self.hover_since {
+                None => {
+                    self.hover_since = Some(now);
+                }
+                Some(t0) => {
+                    if now.duration_since(t0).as_secs_f32() > 0.12 {
+                        self.hover_since = None;
+                        self.set_open(true);
                     }
                 }
-                None => None,
             }
-        } else if let Some(i) = hover_ring {
-            let items = self.ring_items();
-            let n = items.len();
-            if i < n {
-                let (x, _) = self.ring_pos(i, n);
-                Some((items[i].tip().to_string(), x, ARCH_CY + ARCH_R + ARCH_H / 2.0 + 10.0))
-            } else {
-                None
+        } else {
+            self.hover_since = None;
+        }
+
+        let mut hover_ring: Option<usize> = None;
+        if self.open && self.t > 0.7 {
+            hover_ring = self.ring_hit(mx, my);
+        }
+        if hover_ring != self.hover_ring {
+            self.hover_ring = hover_ring;
+            self.dirty = true;
+        }
+
+        let hw = if self.view.is_some() && self.pv > 0.85 { self.widget_at(mx, my) } else { None };
+        if hw != self.hover_w {
+            self.hover_w = hw;
+            self.dirty = true;
+        }
+
+        let new_tip: Option<(String, String, f32, f32)> = if let Some(i) = hover_ring {
+            let (x, y) = self.node_pos(i);
+            let t = main_items()[i].tip();
+            Some((t.0.to_string(), t.1.to_string(), x, y + 26.0))
+        } else if let Some(i) = hw {
+            let ws = self.widgets();
+            match ws.get(i) {
+                Some(w) if !w.tip.0.is_empty() => Some((
+                    w.tip.0.to_string(),
+                    w.tip.1.to_string(),
+                    w.r.0 + w.r.2 / 2.0,
+                    w.r.1 + w.r.3 + 6.0,
+                )),
+                _ => None,
             }
         } else {
             None
@@ -1838,7 +1886,6 @@ impl App {
             || self.panel_anim.is_some()
             || self.hud.is_some()
             || self.toast.is_some()
-            || moving
             || height_moving
             || self.drag.is_some();
         self.set_interval(if fast { 10 } else { 30 });
@@ -1853,723 +1900,6 @@ impl App {
             self.present();
         }
         self.dirty = false;
-    }
-
-    // --- menggambar ---------------------------------------------------------------------------
-    fn render(&mut self) {
-        self.pixmap.fill(Color::TRANSPARENT);
-        let base = Transform::from_scale(self.scale, self.scale);
-        let t = self.t;
-
-        if self.open {
-            if let Some(p) = circle_path(CX, ARCH_CY, HOLD_R) {
-                fill(&mut self.pixmap, &p, [0, 0, 0, 2], base);
-            }
-        }
-
-        let show_arch = self.view.is_none() || t > 0.02;
-        if show_arch {
-            if let Some(body) = poly_path(&self.body_pts, true) {
-                fill(&mut self.pixmap, &body, BODY, base);
-                if t > 0.05 {
-                    self.paint_ring(base, t);
-                }
-                if self.pv < 0.05 {
-                    stroke(&mut self.pixmap, &body, BORDER, 1.0, base);
-                }
-            }
-        }
-
-        let fa = self.face_alpha();
-        if fa > 0.02 {
-            self.paint_face(base, fa);
-        }
-        self.paint_panel(base);
-        self.paint_hud(base);
-        self.paint_toast(base);
-        self.paint_tip(base);
-    }
-
-    fn paint_face(&mut self, base: Transform, fa: f32) {
-        let mode = self.face_mode();
-        let col: [u8; 3] = match mode {
-            Face::Low | Face::Critical => [255, 80, 80],
-            Face::Full => [90, 255, 150],
-            _ => [255, 255, 255],
-        };
-        let a = (255.0 * fa) as u8;
-        let blink = if mode == Face::Critical {
-            if self.crit_phase {
-                1.0
-            } else {
-                0.15
-            }
-        } else if self.blink_until.is_some() {
-            0.12
-        } else {
-            1.0
-        };
-        let happy = mode == Face::Charging || mode == Face::Full;
-        let (dxp, dyp) = (self.face_dx, self.face_dy);
-        let eye = match eye_path() {
-            Some(p) => p,
-            None => return,
-        };
-
-        for sx in [-1.0f32, 1.0f32] {
-            let ex = CX + sx * 14.0;
-            let ey = CAP_CY;
-            if happy {
-                let pts = arc_pts(ex, ey + 3.0, 5.5, 205.0, 335.0, 10);
-                if let Some(p) = poly_path(&pts, false) {
-                    stroke(&mut self.pixmap, &p, [col[0], col[1], col[2], a], 2.6, base);
-                }
-            } else {
-                let mx = -sx;
-                let ox = dxp * 0.8;
-                let oy = dyp * 0.8;
-                let glows: [(f32, f32); 2] = [(1.55, 22.0), (1.25, 42.0)];
-                for (k, ga) in glows.iter() {
-                    let tf = base.pre_translate(ex + ox, ey + oy).pre_scale(mx * *k, *k * blink);
-                    fill(&mut self.pixmap, &eye, [col[0], col[1], col[2], (*ga * fa) as u8], tf);
-                }
-                let tf = base.pre_translate(ex + ox, ey + oy).pre_scale(mx, blink);
-                fill(&mut self.pixmap, &eye, [col[0], col[1], col[2], a], tf);
-            }
-        }
-        if mode == Face::Full {
-            let pts = arc_pts(CX, CAP_CY + 4.0, 6.0, 25.0, 155.0, 10);
-            if let Some(p) = poly_path(&pts, false) {
-                stroke(&mut self.pixmap, &p, [col[0], col[1], col[2], a], 2.2, base);
-            }
-        }
-        if mode == Face::Hot {
-            let dx = CX + 33.0;
-            let dy = CAP_CY - 3.0;
-            let drop = [(dx, dy - 6.0), (dx - 3.0, dy), (dx + 3.0, dy)];
-            if let Some(p) = poly_path(&drop, true) {
-                fill(&mut self.pixmap, &p, [120, 200, 255, a], base);
-            }
-            if let Some(p) = circle_path(dx, dy + 1.5, 3.0) {
-                fill(&mut self.pixmap, &p, [120, 200, 255, a], base);
-            }
-        }
-    }
-
-    fn paint_ring(&mut self, base: Transform, t: f32) {
-        let fade = ((t - 0.5) / 0.4).clamp(0.0, 1.0);
-        if fade <= 0.0 {
-            return;
-        }
-        let items = self.ring_items();
-        let n = items.len();
-        let cr = if n > 12 { 11.0 } else { 13.5 };
-        for (i, f) in items.iter().enumerate() {
-            let (x, y, _, _) = centerline(ring_s(i, n), t);
-            let hl = self.hl[i.min(15)];
-            let active = self.feat_active(*f);
-            if active {
-                if let Some(p) = circle_path(x, y, cr) {
-                    fill(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (70.0 * fade) as u8], base);
-                }
-            }
-            if hl > 0.01 {
-                if let Some(p) = circle_path(x, y, cr) {
-                    fill(&mut self.pixmap, &p, [255, 255, 255, (46.0 * hl * fade) as u8], base);
-                }
-            }
-            let col = [255u8, 255, 255, ((190.0 + 65.0 * hl) * fade) as u8];
-            let kb = if n > 12 { 0.7 } else { 0.82 };
-            let k = t.min(1.15) * kb * (1.0 + 0.16 * hl);
-            let tf = base.pre_translate(x, y).pre_scale(k, k);
-            let ic = self.feat_icon(*f);
-            draw_icon(&mut self.pixmap, ic, tf, col);
-        }
-    }
-
-    fn paint_panel(&mut self, base: Transform) {
-        let page = match self.view {
-            Some(p) => p,
-            None => return,
-        };
-        if self.pv < 0.01 {
-            return;
-        }
-        let (x, y, w, h) = self.panel_rect();
-        let r = (19.0 + 4.0 * self.pv.min(1.0)).min(h / 2.0).min(w / 2.0);
-        if let Some(p) = rounded_rect(x, y, w, h, r) {
-            fill(&mut self.pixmap, &p, BODY, base);
-            stroke(&mut self.pixmap, &p, BORDER, 1.0, base);
-        }
-        let ca = ((self.pv - 0.7) / 0.25).clamp(0.0, 1.0);
-        if ca < 0.02 {
-            return;
-        }
-        self.paint_widgets(base, ca);
-        match page {
-            Feat::Music => self.paint_music(ca),
-            Feat::Power => {
-                let dim = [255u8, 255, 255, (120.0 * ca) as u8];
-                self.txt_c("Klik dua kali untuk mengonfirmasi", CX, Y0 + 138.0, 11.0, dim);
-            }
-            Feat::Calendar => self.paint_calendar(base, ca),
-            Feat::Clip => self.paint_clips(ca),
-            Feat::Prayer => self.paint_prayer(ca),
-            Feat::Shelf => self.paint_shelf(ca),
-            Feat::Phone => self.paint_phone(base, ca),
-            Feat::Traffic => self.paint_traffic(base, ca),
-            Feat::Settings => {
-                let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-                self.txt("Fitur di radial", X0 + 16.0, Y0 + 54.0, 11.0, dim);
-                self.txt("Tampilan dan sistem", X0 + 16.0, Y0 + 208.0, 11.0, dim);
-            }
-            _ => {}
-        }
-    }
-
-    fn paint_widgets(&mut self, base: Transform, ca: f32) {
-        let ws = self.widgets();
-        let al = |v: f32| (v * ca) as u8;
-        for (i, w) in ws.iter().enumerate() {
-            let hov = self.hover_w == Some(i);
-            let (x, y, wdt, ht) = w.r;
-            match w.kind {
-                WKind::Plain => {}
-                WKind::Slider => self.paint_slider(base, w, ca),
-                WKind::Toggle => self.paint_toggle(base, w, ca, hov),
-                WKind::Todo => self.paint_todo(base, w, ca, hov),
-                WKind::Button => {
-                    let pending = match self.confirm {
-                        Some((a, t0)) => a == w.act && t0.elapsed().as_secs_f32() < 3.0,
-                        None => false,
-                    };
-                    let danger = w.act == Act::Quit;
-                    let bg = if pending {
-                        [255, 80, 80, al(130.0)]
-                    } else if w.on {
-                        [ACCENT[0], ACCENT[1], ACCENT[2], al(if w.tab { 60.0 } else { 85.0 })]
-                    } else if hov && w.enabled {
-                        [255, 255, 255, al(if w.tab { 30.0 } else { 44.0 })]
-                    } else if w.tab {
-                        [255, 255, 255, 0]
-                    } else if danger {
-                        [255, 80, 80, al(40.0)]
-                    } else {
-                        [255, 255, 255, al(if w.enabled { 18.0 } else { 9.0 })]
-                    };
-                    let rad = if w.tab { 8.0 } else { 10.0 };
-                    if bg[3] > 0 {
-                        if let Some(p) = rounded_rect(x, y, wdt, ht, rad) {
-                            fill(&mut self.pixmap, &p, bg, base);
-                        }
-                    }
-                    let white = [255u8, 255, 255, al(235.0)];
-                    let has_label = !w.label.is_empty();
-                    if w.icon != Icon::None {
-                        let icon_cy = if has_label { y + ht * 0.38 } else { y + ht / 2.0 };
-                        let k = if w.tab { 0.8 } else { 1.0 };
-                        let tf = base.pre_translate(x + wdt / 2.0, icon_cy).pre_scale(k, k);
-                        draw_icon(&mut self.pixmap, w.icon, tf, white);
-                    }
-                    if has_label {
-                        let label = if pending { "Yakin?".to_string() } else { w.label.clone() };
-                        let fitted = self.fit(&label, 11.0, wdt - 8.0);
-                        let by = if w.icon == Icon::None { y + ht / 2.0 + 4.0 } else { y + ht - 9.0 };
-                        self.txt_c(&fitted, x + wdt / 2.0, by, 11.0, white);
-                    }
-                }
-            }
-        }
-    }
-
-    fn paint_slider(&mut self, base: Transform, w: &Widget, ca: f32) {
-        let (x, y, wdt, _) = w.r;
-        let al = |v: f32| (v * ca) as u8;
-        let white = [255u8, 255, 255, al(235.0)];
-        let dim = [255u8, 255, 255, al(140.0)];
-        self.txt(&w.label, x, y + 12.0, 11.0, dim);
-        let vtxt = if w.val < 0.0 {
-            "N/A".to_string()
-        } else {
-            format!("{}%", (w.val * 100.0).round() as i32)
-        };
-        let tw = self.txt_w(&vtxt, 11.0);
-        self.txt(&vtxt, x + wdt - tw, y + 12.0, 11.0, white);
-        let ty = y + 22.0;
-        if let Some(p) = rounded_rect(x, ty, wdt, 6.0, 3.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, al(36.0)], base);
-        }
-        if w.val >= 0.0 {
-            let fw = (wdt * w.val).max(6.0);
-            if let Some(p) = rounded_rect(x, ty, fw, 6.0, 3.0) {
-                fill(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], al(230.0)], base);
-            }
-            if let Some(p) = circle_path(x + fw, ty + 3.0, 7.0) {
-                fill(&mut self.pixmap, &p, white, base);
-            }
-        }
-    }
-
-    fn paint_toggle(&mut self, base: Transform, w: &Widget, ca: f32, hov: bool) {
-        let (x, y, wdt, ht) = w.r;
-        let al = |v: f32| (v * ca) as u8;
-        let (title, desc) = match w.label.split_once('\n') {
-            Some((a, b)) => (a.to_string(), b.to_string()),
-            None => (w.label.clone(), String::new()),
-        };
-        let bg = if hov && w.enabled { 36.0 } else { 16.0 };
-        if let Some(p) = rounded_rect(x, y, wdt, ht, 10.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, al(bg)], base);
-        }
-        let tc = if w.enabled { [255u8, 255, 255, al(235.0)] } else { [255u8, 255, 255, al(110.0)] };
-        let dc = [255u8, 255, 255, al(125.0)];
-        self.txt(&title, x + 12.0, y + 19.0, 13.0, tc);
-        self.txt(&desc, x + 12.0, y + 35.0, 10.0, dc);
-        let sx = x + wdt - 52.0;
-        let sy = y + ht / 2.0 - 10.0;
-        let track = if w.on {
-            [ACCENT[0], ACCENT[1], ACCENT[2], al(220.0)]
-        } else {
-            [255, 255, 255, al(50.0)]
-        };
-        if let Some(p) = rounded_rect(sx, sy, 38.0, 20.0, 10.0) {
-            fill(&mut self.pixmap, &p, track, base);
-        }
-        let kx = if w.on { sx + 28.0 } else { sx + 10.0 };
-        if let Some(p) = circle_path(kx, sy + 10.0, 7.5) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, al(if w.enabled { 245.0 } else { 120.0 })], base);
-        }
-    }
-
-    fn paint_todo(&mut self, base: Transform, w: &Widget, ca: f32, hov: bool) {
-        let (x, y, wdt, ht) = w.r;
-        let al = |v: f32| (v * ca) as u8;
-        if let Some(p) = rounded_rect(x, y, wdt, ht, 8.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, al(if hov { 34.0 } else { 16.0 })], base);
-        }
-        if let Some(p) = rounded_rect(x + 6.0, y + 4.0, 14.0, 14.0, 4.0) {
-            if w.on {
-                fill(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], al(220.0)], base);
-                let tf = base.pre_translate(x + 13.0, y + 11.0).pre_scale(0.62, 0.62);
-                draw_icon(&mut self.pixmap, Icon::Check, tf, [8, 8, 10, al(255.0)]);
-            } else {
-                stroke(&mut self.pixmap, &p, [255, 255, 255, al(200.0)], 1.5, base);
-            }
-        }
-        let fitted = self.fit(&w.label, 12.0, wdt - 36.0);
-        let c = if w.on { [255u8, 255, 255, al(110.0)] } else { [255u8, 255, 255, al(235.0)] };
-        self.txt(&fitted, x + 28.0, y + 16.0, 12.0, c);
-    }
-
-    fn paint_music(&mut self, ca: f32) {
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        self.txt_c("Mengendalikan pemutar yang sedang aktif", CX, Y0 + 130.0, 11.0, dim);
-        self.txt_c("(Spotify, YouTube, dan pemutar lainnya)", CX, Y0 + 145.0, 10.0, dim);
-    }
-
-    fn paint_prayer(&mut self, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        let accent = [ACCENT[0], ACCENT[1], ACCENT[2], (255.0 * ca) as u8];
-
-        if let Some(p) = self.city_page {
-            let pages = (CITIES.len() - 1) / 10 + 1;
-            let s = format!("{}/{}", p + 1, pages);
-            self.txt_c(&s, CX + 109.0, Y0 + 224.0, 11.0, dim);
-            return;
-        }
-        self.txt("Jadwal shalat", X0 + 16.0, Y0 + 61.0, 12.0, dim);
-
-        let (status, times) = match self.prayer.lock() {
-            Ok(g) => (g.status, g.times.clone()),
-            Err(_) => (2u8, Vec::new()),
-        };
-        if times.len() < 6 {
-            let msg = if status == 2 {
-                "Gagal memuat jadwal. Periksa internet."
-            } else {
-                "Memuat jadwal shalat…"
-            };
-            self.txt_c(msg, CX, Y0 + 140.0, 13.0, dim);
-            return;
-        }
-        let lt = sys::now_local();
-        let nowsec = lt.hour * 3600 + lt.min * 60 + lt.sec;
-        let days = cal::days_from_civil(lt.year, lt.month, lt.day);
-        let ramadan = cal::hijri(days).1 == 9;
-        let mut next: Option<(usize, u32)> = None;
-        for (i, (_, m)) in times.iter().enumerate() {
-            if i == 0 && !ramadan {
-                continue;
-            }
-            let ts = *m * 60;
-            if ts > nowsec {
-                next = Some((i, ts - nowsec));
-                break;
-            }
-        }
-        let (ni, secs) = match next {
-            Some(v) => v,
-            None => {
-                let i = if ramadan { 0 } else { 1 };
-                (i, times[i].1 * 60 + 86400 - nowsec)
-            }
-        };
-        let head = format!("Menuju {}", times[ni].0);
-        self.txt_c(&head, CX, Y0 + 96.0, 13.0, dim);
-        let clock = format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60);
-        self.txt_c(&clock, CX, Y0 + 138.0, 36.0, white);
-        for i in 0..6 {
-            let col = i % 3;
-            let row = i / 3;
-            let x = CX - 150.0 + (col as f32) * 104.0;
-            let by = Y0 + 178.0 + (row as f32) * 24.0;
-            let s = format!("{} {:02}:{:02}", times[i].0, times[i].1 / 60, times[i].1 % 60);
-            let c = if i == ni {
-                accent
-            } else if i == 0 && !ramadan {
-                dim
-            } else {
-                white
-            };
-            self.txt(&s, x, by, 12.0, c);
-        }
-        self.txt_c("Metode Kemenag RI (Aladhan)", CX, Y0 + 236.0, 10.0, dim);
-    }
-
-    fn paint_calendar(&mut self, base: Transform, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        let red = [255u8, 130, 130, (240.0 * ca) as u8];
-        let lt = sys::now_local();
-        let (yy, mm) = (self.cal_year, self.cal_month);
-        let title = format!("{} {}", cal::BULAN[(mm - 1) as usize], yy);
-        self.txt_c(&title, CX, Y0 + 62.0, 14.0, white);
-
-        let heads = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-        for i in 0..7 {
-            let cx = CX - 132.0 + (i as f32) * 44.0;
-            let c = if i == 6 { red } else { dim };
-            self.txt_c(heads[i], cx, Y0 + 84.0, 10.0, c);
-        }
-        let first = cal::weekday(cal::days_from_civil(yy, mm, 1));
-        let first_idx = (first + 6) % 7;
-        let dim_m = cal::days_in_month(yy, mm);
-        for d in 1..=dim_m {
-            let idx = first_idx + (d as usize) - 1;
-            let row = idx / 7;
-            let col = idx % 7;
-            let cx = CX - 132.0 + (col as f32) * 44.0;
-            let by = Y0 + 96.0 + (row as f32) * 16.0;
-            let is_sel = self.cal_sel == (yy, mm, d);
-            let is_today = yy == lt.year && mm == lt.month && d == lt.day;
-            if is_sel {
-                if let Some(p) = rounded_rect(cx - 12.0, by - 12.0, 24.0, 16.0, 6.0) {
-                    fill(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (210.0 * ca) as u8], base);
-                }
-            } else if is_today {
-                if let Some(p) = rounded_rect(cx - 12.0, by - 12.0, 24.0, 16.0, 6.0) {
-                    stroke(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (200.0 * ca) as u8], 1.4, base);
-                }
-            }
-            let holiday = cal::holiday(yy, mm, d).is_some();
-            let c = if is_sel {
-                [8u8, 8, 10, (255.0 * ca) as u8]
-            } else if col == 6 || holiday {
-                red
-            } else {
-                white
-            };
-            self.txt_c(&d.to_string(), cx, by, 11.0, c);
-            let key = (yy as u32) * 10000 + mm * 100 + d;
-            if self.todos.iter().any(|t| t.date == key && !t.done) {
-                if let Some(p) = circle_path(cx, by + 3.0, 1.3) {
-                    fill(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (255.0 * ca) as u8], base);
-                }
-            }
-        }
-
-        let (sy, sm, sd) = self.cal_sel;
-        let days = cal::days_from_civil(sy, sm, sd);
-        let line1 = format!(
-            "{}, {} {} {}",
-            cal::HARI[cal::weekday(days)],
-            sd,
-            cal::BULAN[(sm - 1) as usize],
-            sy
-        );
-        self.txt_c(&line1, CX, Y0 + 204.0, 12.0, white);
-        let mut parts: Vec<String> = Vec::new();
-        if self.cfg.show_jawa {
-            parts.push(cal::PASARAN[cal::pasaran(days)].to_string());
-        }
-        if self.cfg.show_hijri {
-            let (hy, hm, hd) = cal::hijri(days);
-            let name = cal::HIJRI[((hm - 1).max(0).min(11)) as usize];
-            parts.push(format!("{} {} {} H", hd, name, hy));
-        }
-        if !parts.is_empty() {
-            let line2 = parts.join(" • ");
-            self.txt_c(&line2, CX, Y0 + 220.0, 11.0, dim);
-        }
-        if let Some(h) = cal::holiday(sy, sm, sd) {
-            self.txt_c(h, CX, Y0 + 235.0, 11.0, red);
-        }
-
-        self.txt("Tugas", X0 + 16.0, Y0 + 247.0, 11.0, dim);
-        if let Some(buf) = self.input.clone() {
-            let rows = self.todo_rows();
-            let y = Y0 + 252.0 + 23.0 * (rows.len() as f32);
-            if let Some(p) = rounded_rect(X0 + 14.0, y, 312.0, 22.0, 8.0) {
-                fill(&mut self.pixmap, &p, [255, 255, 255, (22.0 * ca) as u8], base);
-                stroke(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (230.0 * ca) as u8], 1.4, base);
-            }
-            let shown = if buf.is_empty() {
-                String::from("Ketik tugas, Enter untuk simpan, Esc batal")
-            } else {
-                buf.clone()
-            };
-            let fitted = self.fit(&shown, 12.0, 290.0);
-            let c = if buf.is_empty() { dim } else { white };
-            self.txt(&fitted, X0 + 22.0, y + 16.0, 12.0, c);
-            if self.caret_phase && !buf.is_empty() {
-                let tw = self.txt_w(&fitted, 12.0);
-                let cx = X0 + 22.0 + tw + 1.0;
-                line(&mut self.pixmap, base, white, 1.4, (cx, y + 4.0), (cx, y + 18.0));
-            }
-        }
-    }
-
-    fn paint_clips(&mut self, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        if self.clips.is_empty() {
-            self.txt_c("Belum ada yang disalin", CX, Y0 + 120.0, 13.0, dim);
-            return;
-        }
-        let n = self.clips.len().min(5);
-        for i in 0..n {
-            let (text, otp, age) = {
-                let c = &self.clips[i];
-                (c.text.clone(), c.otp, c.at.elapsed().as_secs())
-            };
-            let shown = if otp {
-                let mask: String = text.chars().map(|_| '•').collect();
-                format!("Kode OTP {}  (hapus {} dtk)", mask, 60u64.saturating_sub(age))
-            } else {
-                text
-            };
-            let fitted = self.fit(&shown, 12.0, 292.0);
-            self.txt(&fitted, X0 + 24.0, Y0 + 46.0 + (i as f32) * 31.0 + 18.0, 12.0, white);
-        }
-    }
-
-    fn paint_traffic(&mut self, base: Transform, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        let down = fmt_rate(self.traffic.down);
-        let up = fmt_rate(self.traffic.up);
-        self.txt("↓ Unduh", X0 + 16.0, Y0 + 66.0, 12.0, dim);
-        self.txt(&down, X0 + 16.0, Y0 + 90.0, 22.0, white);
-        self.txt("↑ Unggah", X0 + 186.0, Y0 + 66.0, 12.0, dim);
-        self.txt(&up, X0 + 186.0, Y0 + 90.0, 22.0, white);
-
-        let (gx, gy, gw, gh) = (X0 + 14.0, Y0 + 108.0, 312.0f32, 56.0f32);
-        if let Some(p) = rounded_rect(gx, gy, gw, gh, 8.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, (14.0 * ca) as u8], base);
-        }
-        let hist = self.traffic.hist.clone();
-        if hist.len() >= 2 {
-            let mut maxv = 1024.0f32;
-            for v in hist.iter() {
-                if *v > maxv {
-                    maxv = *v;
-                }
-            }
-            let mut pts: Vec<Pt> = Vec::new();
-            for (i, v) in hist.iter().enumerate() {
-                let x = gx + 6.0 + (gw - 12.0) * (i as f32) / 59.0;
-                let y = gy + gh - 6.0 - (gh - 12.0) * (*v / maxv);
-                pts.push((x, y));
-            }
-            if let Some(p) = poly_path(&pts, false) {
-                stroke(&mut self.pixmap, &p, [ACCENT[0], ACCENT[1], ACCENT[2], (240.0 * ca) as u8], 1.8, base);
-            }
-        }
-        self.txt_c("60 detik terakhir (unduh)", CX, Y0 + 180.0, 10.0, dim);
-        if !self.cfg.on[Feat::Traffic.idx()] {
-            self.txt_c("Addon ini mati. Nyalakan di Addons.", CX, Y0 + 150.0, 11.0, dim);
-        }
-    }
-
-    fn paint_shelf(&mut self, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        let list = web::shelf_list(&self.web_shared);
-        if list.is_empty() {
-            self.txt_c("Rak file masih kosong", CX, Y0 + 100.0, 13.0, dim);
-            self.txt_c("Tarik file ke pulau ini untuk menambahkan", CX, Y0 + 122.0, 11.0, dim);
-            self.txt_c("File di rak bisa diunduh dari HP lewat Sambung HP", CX, Y0 + 140.0, 11.0, dim);
-            return;
-        }
-        for (i, f) in list.iter().enumerate().take(5) {
-            let label = format!("{}  ({})", f.name, fmt_size(f.size));
-            let fitted = self.fit(&label, 12.0, 250.0);
-            self.txt(&fitted, X0 + 24.0, Y0 + 46.0 + (i as f32) * 32.0 + 18.0, 12.0, white);
-        }
-        if list.len() > 5 {
-            let more = format!("+{} file lagi", list.len() - 5);
-            self.txt_c(&more, CX, Y0 + 205.0, 10.0, dim);
-        }
-    }
-
-    fn paint_phone(&mut self, base: Transform, ca: f32) {
-        let white = [255u8, 255, 255, (235.0 * ca) as u8];
-        let dim = [255u8, 255, 255, (130.0 * ca) as u8];
-        let accent = [ACCENT[0], ACCENT[1], ACCENT[2], (255.0 * ca) as u8];
-        if self.web.is_none() {
-            self.txt_c("Kirim file dan teks antara HP dan PC lewat browser", CX, Y0 + 116.0, 12.0, dim);
-            self.txt_c("HP dan PC harus memakai Wi-Fi yang sama", CX, Y0 + 138.0, 11.0, dim);
-            self.txt_c("Nyalakan hanya di jaringan yang kamu percaya", CX, Y0 + 154.0, 11.0, dim);
-            self.txt_c("Windows akan meminta izin Firewall: pilih Izinkan", CX, Y0 + 176.0, 10.0, dim);
-            return;
-        }
-        let port = match &self.web {
-            Some(w) => w.port,
-            None => 0,
-        };
-        let (bx, by, bs) = (X0 + 14.0, Y0 + 48.0, 118.0f32);
-        if let Some(p) = rounded_rect(bx, by, bs, bs, 8.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, (255.0 * ca) as u8], base);
-        }
-        let qr = self.qr.clone();
-        match qr {
-            Some((n, cells)) => {
-                let ms = (bs - 18.0) / (n as f32);
-                let mut pb = PathBuilder::new();
-                for r in 0..n {
-                    for c in 0..n {
-                        if cells[r * n + c] {
-                            if let Some(rc) = Rect::from_xywh(
-                                bx + 9.0 + (c as f32) * ms,
-                                by + 9.0 + (r as f32) * ms,
-                                ms,
-                                ms,
-                            ) {
-                                pb.push_rect(rc);
-                            }
-                        }
-                    }
-                }
-                if let Some(p) = pb.finish() {
-                    fill(&mut self.pixmap, &p, [0, 0, 0, (255.0 * ca) as u8], base);
-                }
-            }
-            None => {
-                self.txt_c("QR tidak tersedia", bx + bs / 2.0, by + bs / 2.0, 10.0, [60, 60, 60, (255.0 * ca) as u8]);
-            }
-        }
-        let tx = X0 + 144.0;
-        self.txt("Buka di browser HP:", tx, Y0 + 62.0, 11.0, dim);
-        let url = match &self.phone_ip {
-            Some(ip) => format!("http://{}:{}", ip, port),
-            None => String::from("Tidak terhubung ke jaringan"),
-        };
-        let fu = self.fit(&url, 12.0, 184.0);
-        self.txt(&fu, tx, Y0 + 80.0, 12.0, white);
-        self.txt("atau pindai kode QR di kiri", tx, Y0 + 96.0, 10.0, dim);
-        self.txt("PIN", tx, Y0 + 114.0, 11.0, dim);
-        let pin = web::get_pin(&self.web_shared);
-        self.txt(&pin, tx, Y0 + 134.0, 22.0, accent);
-        let last = web::last_inbox(&self.web_shared);
-        self.txt("Terakhir diterima dari HP:", X0 + 16.0, Y0 + 184.0, 11.0, dim);
-        let name = last.unwrap_or_else(|| String::from("-"));
-        let nf = self.fit(&name, 12.0, 300.0);
-        self.txt(&nf, X0 + 16.0, Y0 + 200.0, 12.0, white);
-    }
-
-    fn paint_hud(&mut self, base: Transform) {
-        let (kind, value, until) = match self.hud {
-            Some(h) => h,
-            None => return,
-        };
-        let now = Instant::now();
-        if now >= until {
-            return;
-        }
-        let left = until.duration_since(now).as_secs_f32();
-        let fade = (left / 0.3).min(1.0);
-        let al = |v: f32| (v * fade) as u8;
-        let bottom = self.shape_bottom();
-        let (rx, ry, rw, rh) = (CX - 92.0, bottom + 10.0, 184.0f32, 34.0f32);
-        let cy = ry + rh / 2.0;
-        if let Some(p) = rounded_rect(rx, ry, rw, rh, 17.0) {
-            fill(&mut self.pixmap, &p, [8, 8, 10, al(245.0)], base);
-            stroke(&mut self.pixmap, &p, [255, 255, 255, al(30.0)], 1.0, base);
-        }
-        let white = [255u8, 255, 255, al(235.0)];
-        let ic = if kind == Kind::Volume { Icon::Speaker } else { Icon::Sun };
-        draw_icon(&mut self.pixmap, ic, base.pre_translate(rx + 24.0, cy), white);
-        let track_x = rx + 44.0;
-        if let Some(p) = rounded_rect(track_x, cy - 3.0, 80.0, 6.0, 3.0) {
-            fill(&mut self.pixmap, &p, [255, 255, 255, al(40.0)], base);
-        }
-        let label = match value {
-            Some(v) => {
-                let w = (80.0 * (v as f32) / 100.0).max(6.0);
-                if let Some(p) = rounded_rect(track_x, cy - 3.0, w, 6.0, 3.0) {
-                    fill(&mut self.pixmap, &p, white, base);
-                }
-                format!("{}%", v)
-            }
-            None => String::from("N/A"),
-        };
-        if label == "N/A" {
-            self.txt("N/A", rx + 142.0, cy + 4.5, 12.0, white);
-        } else {
-            draw_digits(&mut self.pixmap, base, &label, rx + 172.0, cy, white);
-        }
-    }
-
-    fn paint_toast(&mut self, base: Transform) {
-        let (msg, until) = match &self.toast {
-            Some((m, u)) => (m.clone(), *u),
-            None => return,
-        };
-        let now = Instant::now();
-        if now >= until {
-            return;
-        }
-        let left = until.duration_since(now).as_secs_f32();
-        let fade = (left / 0.3).min(1.0);
-        let al = |v: f32| (v * fade) as u8;
-        let mut y = self.shape_bottom() + 10.0;
-        if self.hud.is_some() {
-            y += 42.0;
-        }
-        let tw = self.txt_w(&msg, 12.0);
-        let w = (tw + 28.0).min(W - 20.0);
-        let h = 28.0;
-        if let Some(p) = rounded_rect(CX - w / 2.0, y, w, h, 14.0) {
-            fill(&mut self.pixmap, &p, [8, 8, 10, al(245.0)], base);
-            stroke(&mut self.pixmap, &p, [255, 255, 255, al(30.0)], 1.0, base);
-        }
-        let fitted = self.fit(&msg, 12.0, w - 20.0);
-        self.txt_c(&fitted, CX, y + 19.0, 12.0, [255, 255, 255, al(235.0)]);
-    }
-
-    fn paint_tip(&mut self, base: Transform) {
-        let (s, cx, y) = match &self.tip {
-            Some(t) => t.clone(),
-            None => return,
-        };
-        let w = self.txt_w(&s, 11.0) + 22.0;
-        let x = (cx - w / 2.0).max(4.0).min(W - w - 4.0);
-        if let Some(p) = rounded_rect(x, y, w, 22.0, 11.0) {
-            fill(&mut self.pixmap, &p, [30, 30, 36, 250], base);
-            stroke(&mut self.pixmap, &p, [255, 255, 255, 50], 1.0, base);
-        }
-        self.txt(&s, x + 11.0, y + 15.0, 11.0, [255, 255, 255, 240]);
     }
 
     /// Kirim gambar ke jendela (per-piksel transparan).

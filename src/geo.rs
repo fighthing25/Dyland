@@ -6,11 +6,11 @@ use std::f32::consts::PI;
 pub type Pt = (f32, f32);
 
 // Ukuran area gambar dan bentuk (sama dengan versi Python Fase 1)
-pub const W: f32 = 400.0;
-pub const H: f32 = 430.0;
+pub const W: f32 = 800.0;
+pub const H: f32 = 480.0;
 pub const CX: f32 = W / 2.0;
-pub const MARGIN: f32 = 10.0;
-pub const CAP_W: f32 = 170.0;
+pub const MARGIN: f32 = 14.0;
+pub const CAP_W: f32 = 180.0;
 pub const CAP_H: f32 = 38.0;
 pub const ARCH_R: f32 = 110.0;
 pub const ARCH_H: f32 = 84.0;
@@ -252,4 +252,119 @@ pub fn ring_s(i: usize, n: usize) -> f32 {
     } else {
         -0.86 + 1.72 * (i as f32) / ((n - 1) as f32)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Siluet tinta (tendril) saat hover
+// ---------------------------------------------------------------------------
+pub const WING_HW: f32 = 185.0;
+
+pub fn bez(p0: Pt, p1: Pt, p2: Pt, p3: Pt, n: usize) -> Vec<Pt> {
+    let mut v = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let t = (i as f32) / (n as f32);
+        let u = 1.0 - t;
+        v.push((
+            u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0,
+            u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1,
+        ));
+    }
+    v
+}
+
+pub fn thorn(b: Pt, tp: Pt, bend: f32, w: f32) -> Vec<Pt> {
+    let n = 18usize;
+    let dx = tp.0 - b.0;
+    let dy = tp.1 - b.1;
+    let l = (dx * dx + dy * dy).sqrt().max(0.001);
+    let nx = -dy / l;
+    let ny = dx / l;
+    let c1 = (b.0 + dx * 0.35 + nx * bend, b.1 + dy * 0.35 + ny * bend);
+    let c2 = (b.0 + dx * 0.72 + nx * bend * 0.7, b.1 + dy * 0.72 + ny * bend * 0.7);
+    let ct = bez(b, c1, c2, tp, n);
+    let mut left: Vec<Pt> = Vec::new();
+    let mut right: Vec<Pt> = Vec::new();
+    for i in 0..=n {
+        let (x, y) = ct[i];
+        let (ax, ay) = if i < n {
+            (ct[i + 1].0 - x, ct[i + 1].1 - y)
+        } else {
+            (x - ct[i - 1].0, y - ct[i - 1].1)
+        };
+        let m = (ax * ax + ay * ay).sqrt().max(0.001);
+        let px = -ay / m;
+        let py = ax / m;
+        let wt = w * (1.0 - (i as f32) / (n as f32)).powf(0.85) / 2.0;
+        left.push((x + px * wt, y + py * wt));
+        right.push((x - px * wt, y - py * wt));
+    }
+    right.reverse();
+    left.extend(right);
+    left
+}
+
+pub fn mirror_pts(p: &[Pt]) -> Vec<Pt> {
+    p.iter().map(|q| (-q.0, q.1)).collect()
+}
+
+pub fn wing_core(hw: f32) -> Vec<Pt> {
+    let mut s: Vec<Pt> = vec![(0.0, 34.0)];
+    s.extend(bez((0.30 * hw, 34.0), (0.44 * hw, 34.0), (0.50 * hw, 58.0), (0.62 * hw, 70.0), 10));
+    s.extend(bez((0.62 * hw, 70.0), (0.76 * hw, 80.0), (0.90 * hw, 82.0), (hw, 94.0), 10).into_iter().skip(1));
+    s.extend(bez((hw, 94.0), (hw + 6.0, 108.0), (hw - 4.0, 118.0), (0.90 * hw, 124.0), 10).into_iter().skip(1));
+    s.extend(bez((0.90 * hw, 124.0), (0.78 * hw, 134.0), (0.62 * hw, 128.0), (0.50 * hw, 136.0), 10).into_iter().skip(1));
+    s.extend(bez((0.50 * hw, 136.0), (0.36 * hw, 144.0), (0.16 * hw, 130.0), (0.0, 138.0), 10).into_iter().skip(1));
+    let rev: Vec<Pt> = s.iter().rev().cloned().collect();
+    let mut left = mirror_pts(&rev);
+    left.extend(s.into_iter().skip(1));
+    left
+}
+
+pub fn tear(cx: f32, cy: f32, w: f32, h: f32) -> Vec<Pt> {
+    let n = 28usize;
+    let mut raw: Vec<Pt> = Vec::new();
+    let mut mx = 0.0f32;
+    for i in 0..n {
+        let t = 2.0 * PI * (i as f32) / (n as f32);
+        let x = t.sin() * (t / 2.0).sin().powf(1.25);
+        let y = t.cos();
+        if x.abs() > mx {
+            mx = x.abs();
+        }
+        raw.push((x, y));
+    }
+    let mx = mx.max(0.001);
+    raw.iter().map(|q| (cx + q.0 / mx * w / 2.0, cy - q.1 * h / 2.0)).collect()
+}
+
+pub fn wing_polys(hw: f32) -> Vec<Vec<Pt>> {
+    let mut a: Vec<Vec<Pt>> = vec![wing_core(hw)];
+    let th: Vec<Vec<Pt>> = vec![
+        thorn((0.52 * hw, 58.0), (hw + 100.0, 10.0), -38.0, 34.0),
+        thorn((0.76 * hw, 80.0), (hw + 138.0, 52.0), -26.0, 32.0),
+        thorn((0.84 * hw, 102.0), (hw + 112.0, 130.0), 24.0, 28.0),
+        thorn((0.64 * hw, 124.0), (hw + 44.0, 172.0), 22.0, 24.0),
+        thorn((0.44 * hw, 130.0), (0.50 * hw, 176.0), 10.0, 18.0),
+        thorn((0.20 * hw, 132.0), (0.17 * hw, 168.0), -8.0, 15.0),
+        thorn((0.30 * hw, 42.0), (0.50 * hw, 2.0), -8.0, 16.0),
+    ];
+    for t in th {
+        let m = mirror_pts(&t);
+        a.push(t);
+        a.push(m);
+    }
+    a
+}
+
+pub fn hole_polys(hw: f32) -> Vec<Vec<Pt>> {
+    let mut a: Vec<Vec<Pt>> = vec![tear(0.0, 68.0, 0.13 * hw, 46.0)];
+    for k in 1..=2 {
+        let kf = k as f32;
+        let x = 0.30 * hw * kf;
+        a.push(tear(x, 76.0 + (kf - 1.0) * 4.0, 0.11 * hw, 38.0 - kf * 3.0));
+        a.push(tear(-x, 76.0 + (kf - 1.0) * 4.0, 0.11 * hw, 38.0 - kf * 3.0));
+    }
+    a.push(tear(0.82 * hw, 98.0, 0.07 * hw, 22.0));
+    a.push(tear(-0.82 * hw, 98.0, 0.07 * hw, 22.0));
+    a
 }
